@@ -1,94 +1,130 @@
 /**
- * GENERADOR DE CATÁLOGO MAESTRO PARA GOOGLE SHEETS
+ * GENERADOR DE CATÁLOGO MAESTRO PARA GOOGLE SHEETS v2.0 (Pilar 5 Auditado)
  * Procesa enriched_drive_registry.json, infiere metadatos clínicos profundos:
- * (Año, Autor, Título, Categoría Anatómica, Tipo de Publicación, Clasificación AO, Términos MeSH)
- * y genera inventario_maestro.csv + GoogleAppsScript_SheetsManager.js
+ * (Año, Autor, Título, Categoría Anatómica, Tipo de Publicación Desacoplado, Clasificación AO con fronteras \b, Términos MeSH)
  */
 
 const fs = require('fs');
 const path = require('path');
+const { isJunkAuthor } = require('./classifier_heuristics.cjs');
 
 const REGISTRY_PATH = path.join(__dirname, 'knowledge', 'enriched_drive_registry.json');
 const CSV_OUT = path.join(__dirname, 'knowledge', 'inventario_maestro.csv');
 const JSON_OUT = path.join(__dirname, 'knowledge', 'master_catalog.json');
 
-const reg = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'));
-
-// Clasificaciones AO conocidas por segmento anatómico
+// Clasificaciones AO con fronteras de palabra estrictas (\b) para evitar colisiones léxicas (ej. Engi-neer o autor Smith)
 const AO_KEYWORDS = [
-  { match: /femur proximal|trocant|subtrocant|cuello femoral|cadera|hip fractur/i, ao: 'AO 31 (Fémur Proximal)' },
-  { match: /diafisis femoral|femoral shaft/i, ao: 'AO 32 (Fémur Diafisario)' },
-  { match: /femur distal|supracondil|distal femur/i, ao: 'AO 33 (Fémur Distal)' },
-  { match: /rotula|patella/i, ao: 'AO 34 (Rótula)' },
-  { match: /platillos tibiales|meseta tibial|tibial plateau/i, ao: 'AO 41 (Tibia Proximal)' },
-  { match: /diafisis tibial|tibial shaft/i, ao: 'AO 42 (Tibia Diafisaria)' },
-  { match: /pilon tibial|pilon|distal tibia/i, ao: 'AO 43 (Tibia Distal / Pilón)' },
-  { match: /maleol|tobillo|ankle|weber/i, ao: 'AO 44 (Tobillo / Maleolar)' },
-  { match: /humero proximal|proximal humerus|neer/i, ao: 'AO 11 (Húmero Proximal)' },
-  { match: /diafisis humeral|humeral shaft/i, ao: 'AO 12 (Húmero Diafisario)' },
-  { match: /humero distal|distal humerus/i, ao: 'AO 13 (Húmero Distal)' },
-  { match: /radio proximal|olecranon|cupula radial/i, ao: 'AO 21 (Radio/Cúbito Proximal)' },
-  { match: /radio distal|distal radius|colles|smith/i, ao: 'AO 23 (Radio Distal)' },
-  { match: /pelvis|acetabul|ring fracture/i, ao: 'AO 61 / 62 (Pelvis y Acetábulo)' },
-  { match: /columna|spine|cervical|torac|lumbar/i, ao: 'AO Spine (Columna Vertebral)' }
+  { match: /\b(?:femur\s+proximal|fémur\s+proximal|proximal\s+femur|trocant\w*|subtrocant\w*|cuello\s+femoral|femoral\s+neck|fractura\w*\s+de\s+cadera|hip\s+fractur\w*|pauwels|garden|ao\s*31|31-[a-c])\b/i, ao: 'AO 31 (Fémur Proximal)' },
+  { match: /\b(?:diafisis\s+femoral|diáfisis\s+femoral|femoral\s+shaft|ao\s*32|32-[a-c])\b/i, ao: 'AO 32 (Fémur Diafisario)' },
+  { match: /\b(?:femur\s+distal|fémur\s+distal|distal\s+femur|supracondil\w*\s+fem\w*|hoffa|ao\s*33|33-[a-c])\b/i, ao: 'AO 33 (Fémur Distal)' },
+  { match: /\b(?:rotula|rótula|patella\w*|ao\s*34|34-[a-c])\b/i, ao: 'AO 34 (Rótula)' },
+  { match: /\b(?:platillo\w*\s+tibial\w*|meseta\s+tibial|tibial\s+plateau|schatzker|ao\s*41|41-[a-c])\b/i, ao: 'AO 41 (Tibia Proximal)' },
+  { match: /\b(?:diafisis\s+tibial|diáfisis\s+tibial|tibial\s+shaft|ao\s*42|42-[a-c])\b/i, ao: 'AO 42 (Tibia Diafisaria)' },
+  { match: /\b(?:pilon\s+tibial|pilón\s+tibial|tibial\s+pilon|distal\s+tibia|tibia\s+distal|ao\s*43|43-[a-c])\b/i, ao: 'AO 43 (Tibia Distal / Pilón)' },
+  { match: /\b(?:maleol\w*|malleol\w*|fractura\w*\s+de\s+tobillo|ankle\s+fractur\w*|weber\s+[abc]|laughe[-\s]hansen|ao\s*44|44-[a-c])\b/i, ao: 'AO 44 (Tobillo / Maleolar)' },
+  { match: /\b(?:humero\s+proximal|húmero\s+proximal|proximal\s+humer\w*|neer\s+(?:classif\w*|fractur\w*|type|part)|clasificacion\s+de\s+neer|ao\s*11|11-[a-c])\b/i, ao: 'AO 11 (Húmero Proximal)' },
+  { match: /\b(?:diafisis\s+humeral|diáfisis\s+humeral|humeral\s+shaft|holstein[-\s]lewis|ao\s*12|12-[a-c])\b/i, ao: 'AO 12 (Húmero Diafisario)' },
+  { match: /\b(?:humero\s+distal|húmero\s+distal|distal\s+humer\w*|supracondylar\s+humer\w*|supracondilea\s+humeral|gartland|ao\s*13|13-[a-c])\b/i, ao: 'AO 13 (Húmero Distal)' },
+  { match: /\b(?:radio\s+proximal|olecranon|olécranon|cupula\s+radial|cúpula\s+radial|radial\s+head|mason\s+type|monteggia|ao\s*21|21-[a-c])\b/i, ao: 'AO 21 (Radio/Cúbito Proximal)' },
+  { match: /\b(?:radio\s+distal|distal\s+radius|colles|smith['’]?s?\s+fractur\w*|fractura\s+de\s+smith|barton|galeazzi|ao\s*23|23-[a-c])\b/i, ao: 'AO 23 (Radio Distal)' },
+  { match: /\b(?:anillo\s+pelvico|pelvic\s+ring|fractura\w*\s+de\s+pelvis|pelvic\s+fractur\w*|acetabul\w*|judet|letournel|tile|young[-\s]burgess|ao\s*61|ao\s*62)\b/i, ao: 'AO 61 / 62 (Pelvis y Acetábulo)' },
+  { match: /\b(?:columna\s+(?:cervical|toracica|lumbar|vertebral)|cervical\s+spine|thoracolumbar|toracolumbar|lumbar\s+spine|espondilolistesis|escoliosis|scoliosis|ao\s*spine|ao\s*5[0-3])\b/i, ao: 'AO Spine (Columna Vertebral)' }
 ];
 
-// Mapeo MeSH clínico común
+// Mapeo MeSH clínico común con fronteras de palabra
 const MESH_KEYWORDS = [
-  { match: /artroplastia|prosthesis|replacement|protesis/i, mesh: 'Arthroplasty, Replacement; Joint Prosthesis' },
-  { match: /artroscopia|arthroscopy/i, mesh: 'Arthroscopy; Minimally Invasive Surgical Procedures' },
-  { match: /osteosintesis|internal fixation|plating|nailing|clavo|placa/i, mesh: 'Fracture Fixation, Internal; Bone Plates; Bone Nails' },
-  { match: /fijacion externa|external fixation|ilizarov/i, mesh: 'External Fixators; Fracture Fixation' },
-  { match: /infeccion|osteomielitis|septic|biofilm|antibiotic/i, mesh: 'Osteomyelitis; Surgical Wound Infection; Anti-Bacterial Agents' },
-  { match: /pseudoartrosis|nonunion|malunion/i, mesh: 'Fractures, Ununited; Bone Regeneration' },
-  { match: /osteotomia|osteotomy|tomofix/i, mesh: 'Osteotomy; Bone Realignment' },
-  { match: /ligamento cruzado|acl|cruciate/i, mesh: 'Anterior Cruciate Ligament Injuries; Reconstruction' },
-  { match: /manguito rotador|rotator cuff/i, mesh: 'Rotator Cuff Injuries; Tendon Repair' },
-  { match: /abordaje|surgical approach/i, mesh: 'Orthopedic Procedures; Surgical Exposure' }
+  { match: /\b(?:artroplast\w*|arthroplast\w*|prosthes\w*|replacement|protesis|prótesis)\b/i, mesh: 'Arthroplasty, Replacement; Joint Prosthesis' },
+  { match: /\b(?:artroscop\w*|arthroscop\w*)\b/i, mesh: 'Arthroscopy; Minimally Invasive Surgical Procedures' },
+  { match: /\b(?:osteosintesis|osteosynthesis|internal\s+fixation|plating|nailing|clavo\w*|placa\w*)\b/i, mesh: 'Fracture Fixation, Internal; Bone Plates; Bone Nails' },
+  { match: /\b(?:fijacion\s+externa|fijador\s+externo|external\s+fixat\w*|ilizarov|hexapod\w*)\b/i, mesh: 'External Fixators; Fracture Fixation' },
+  { match: /\b(?:infeccion\w*|infection\w*|osteomielitis|osteomyelitis|septic|biofilm|antibiotic\w*)\b/i, mesh: 'Osteomyelitis; Surgical Wound Infection; Anti-Bacterial Agents' },
+  { match: /\b(?:pseudoartrosis|nonunion|non[-\s]union|malunion)\b/i, mesh: 'Fractures, Ununited; Bone Regeneration' },
+  { match: /\b(?:osteotom\w*|tomofix)\b/i, mesh: 'Osteotomy; Bone Realignment' },
+  { match: /\b(?:ligamento\s+cruzado|acl|pcl|cruciate)\b/i, mesh: 'Anterior Cruciate Ligament Injuries; Reconstruction' },
+  { match: /\b(?:manguito\s+rotador|rotator\s+cuff)\b/i, mesh: 'Rotator Cuff Injuries; Tendon Repair' },
+  { match: /\b(?:abordaje\w*|surgical\s+approach\w*|vias?\s+de\s+acceso)\b/i, mesh: 'Orthopedic Procedures; Surgical Exposure' }
 ];
 
 function inferClinicalMetadata(filename, folderPath) {
+  const ext = path.extname(filename || '').toLowerCase();
+  const base = String(filename || '').replace(/\.(pdf|pptx|ppt|pptm|ppsx|pps|docx|doc|pub|epub|odt)$/i, '').trim();
+
   let year = '';
   let author = '';
-  let title = filename.replace(/\.pdf$/i, '');
+  let title = base;
   let docType = 'Artículo Original';
   let aoClass = 'N/A';
   let meshTerms = 'Orthopedics; Traumatology';
 
-  // 1. Extraer del patrón YYYY - Autor - Título
-  const match = filename.match(/^(\d{4})\s*-\s*([^-]+)\s*-\s*(.+?)(?:\.pdf)?$/i);
-  if (match) {
-    year = match[1];
-    author = match[2].trim();
-    title = match[3].trim();
+  // 1. Extraer Año, Autor y Título (desacoplado de Tipo_Documento)
+  if (/^Ateneo\s*-/i.test(base)) {
+    const parts = base.split(/\s+-\s+/).map(p => p.trim());
+    if (parts.length >= 3 && /^(?:19|20)\d{2}$/.test(parts[1])) {
+      year = parts[1];
+      title = parts[2];
+      author = parts.length >= 4 && !isJunkAuthor(parts[3]) ? parts[3] : 'Servicio Ortopedia';
+    } else if (parts.length >= 2) {
+      title = parts.slice(1).join(' - ');
+      author = 'Servicio Ortopedia';
+    }
   } else {
-    // Patrón alternativo (Capítulo AO, Manual AO, S-F, etc.)
-    if (filename.startsWith('Capitulo AO')) {
-      docType = 'Extracto Capítulo Libro';
+    const match = base.match(/^((?:19|20)\d{2})\s+-\s+(.+?)\s+-\s+(.+)$/) || base.match(/^((?:19|20)\d{2})\s*-\s*([^-]+)\s*-\s*(.+)$/);
+    if (match) {
+      year = match[1];
+      const candAuthor = match[2].trim();
+      author = isJunkAuthor(candAuthor) ? 'Revisión Clínica' : candAuthor;
+      title = match[3].trim();
+    } else if (base.startsWith('Capitulo AO')) {
       author = 'AO Foundation / Südkamp';
-    } else if (filename.startsWith('Manual AO')) {
-      docType = 'Manual Práctico AO';
+    } else if (base.startsWith('Manual AO')) {
       author = 'AO Foundation';
-    } else if (filename.includes('Atlas')) {
-      docType = 'Atlas Quirúrgico / Libro';
     }
   }
 
-  // 2. Inferir tipo de documento
-  const norm = (filename + ' ' + (folderPath || '')).toLowerCase();
-  if (norm.includes('tecnica quirurgica') || norm.includes('technique guide')) {
-    docType = 'Técnica Quirúrgica de Fabricante';
-  } else if (norm.includes('catalogo') || norm.includes('catálogo')) {
-    docType = 'Catálogo de Implantes / Instrumental';
-  } else if (norm.includes('guia') || norm.includes('guidelines') || norm.includes('protocolo')) {
-    docType = 'Guía de Práctica Clínica / Protocolo';
-  } else if (norm.includes('review') || norm.includes('revision') || norm.includes('revisión')) {
-    docType = 'Revisión Sistemática';
-  } else if (folderPath && folderPath.includes('Libros')) {
-    docType = 'Tratado / Libro de Referencia';
+  // Rescatar año si estaba vacío pero figura en el nombre
+  if (!year) {
+    const ym = base.match(/\b(19[6-9]\d|20[0-2]\d)\b/);
+    year = ym ? ym[1] : '2024';
+  }
+  if (!author || isJunkAuthor(author)) {
+    author = ['.pptx', '.ppt', '.pptm', '.ppsx'].includes(ext) ? 'Servicio Ortopedia' : 'Revisión Clínica';
   }
 
-  // 3. Inferir clasificación AO
+  // 2. Categoría Anatómica
+  let category = 'Temas generales';
+  if (folderPath) {
+    const parts = folderPath.replace('H:\\Mi unidad\\Información Ortopedia\\', '').split(/[\\/]/);
+    if (parts.length > 0 && parts[0]) {
+      category = parts[0];
+      if (category.toLowerCase() === 'zpresentaciones') {
+        category = 'Ateneos y Conferencias';
+      }
+    }
+  }
+
+  // 3. Inferir Tipo_Documento de forma 100% independiente (Pilar 5)
+  const norm = (filename + ' ' + (folderPath || '')).toLowerCase();
+  const isPresExt = ['.pptx', '.ppt', '.pptm', '.ppsx', '.pps'].includes(ext);
+
+  if (isPresExt || /^ateneo\s*-/i.test(base) || category === 'Ateneos y Conferencias') {
+    docType = 'Presentación de Ateneo Clínico';
+  } else if (category === 'Libros' || /\b(?:libro|tratado|textbook|atlas\s+de|campbell|rockwood|tachdjian)\b/i.test(norm)) {
+    docType = 'Tratado / Libro de Referencia';
+  } else if (category === 'EMC Ortopedia' || /\bemc\b/i.test(base)) {
+    docType = 'Fascículo EMC (Elsevier)';
+  } else if (category === 'Catálogos de Materiales ortopédicos' || /\b(?:tecnica\s+quirurgica|técnica\s+quirúrgica|technique\s+guide|surgical\s+technique|catalogo|catálogo)\b/i.test(norm)) {
+    docType = 'Técnica Quirúrgica / Catálogo';
+  } else if (base.startsWith('Capitulo AO')) {
+    docType = 'Capítulo de Tratado AO';
+  } else if (base.startsWith('Manual AO')) {
+    docType = 'Manual Quirúrgico AO';
+  } else if (/\b(?:guia\s+de\s+practica|clinical\s+practice\s+guideline|guideline\w*|protocolo|consenso)\b/i.test(norm)) {
+    docType = 'Guía de Práctica Clínica';
+  } else if (/\b(?:systematic\s+review|meta[-\s]analysis|revision\s+sistematica|revisión\s+sistemática|metaanalisis)\b/i.test(norm)) {
+    docType = 'Revisión Sistemática / Meta-análisis';
+  }
+
+  // 4. Inferir clasificación AO con fronteras de palabra (\b)
   for (const aoItem of AO_KEYWORDS) {
     if (aoItem.match.test(norm)) {
       aoClass = aoItem.ao;
@@ -96,7 +132,7 @@ function inferClinicalMetadata(filename, folderPath) {
     }
   }
 
-  // 4. Inferir términos MeSH
+  // 5. Inferir términos MeSH
   const foundMesh = [];
   for (const m of MESH_KEYWORDS) {
     if (m.match.test(norm)) {
@@ -107,90 +143,11 @@ function inferClinicalMetadata(filename, folderPath) {
     meshTerms = foundMesh.join(' | ');
   }
 
-  // 5. Categoría Anatómica
-  let category = 'Temas generales';
-  if (folderPath) {
-    const parts = folderPath.replace('H:\\Mi unidad\\Información Ortopedia\\', '').split('\\');
-    if (parts.length > 0 && parts[0]) category = parts[0];
-  }
-
   return { year, author, title, docType, aoClass, meshTerms, category };
 }
 
-function escapeCsv(str) {
-  if (!str) return '""';
-  const clean = String(str).replace(/"/g, '""');
-  return `"${clean}"`;
-}
-
-console.log('Generando Catálogo Maestro enriquecido para Google Sheets...');
-
-const headers = [
-  'ID_Unico',
-  'Drive_File_ID',
-  'Año',
-  'Autor_Principal',
-  'Titulo_Completo',
-  'Categoria_Anatomica',
-  'Tipo_Documento',
-  'Clasificacion_AO',
-  'Terminos_MeSH',
-  'Tamaño_Bytes',
-  'Hash_SHA256',
-  'Estado_Drive',
-  'Fecha_Ingreso'
-];
-
-const csvRows = [headers.join(',')];
-const jsonCatalog = [];
-let index = 1;
-
-for (const [sha, item] of Object.entries(reg)) {
-  const filename = item.name || item.canonicalName || path.basename(item.path || '');
-  const meta = inferClinicalMetadata(filename, item.path || item.folder);
-  const idUnico = `DOC-${String(index).padStart(5, '0')}`;
-  const driveId = item.driveId || 'PENDIENTE_SYNC';
-  const estadoDrive = item.driveId ? 'CLOUD_ACTIVO' : 'LOCAL_SOLO';
-  const fechaIngreso = new Date().toISOString().split('T')[0];
-
-  const row = [
-    escapeCsv(idUnico),
-    escapeCsv(driveId),
-    escapeCsv(meta.year),
-    escapeCsv(meta.author),
-    escapeCsv(meta.title),
-    escapeCsv(meta.category),
-    escapeCsv(meta.docType),
-    escapeCsv(meta.aoClass),
-    escapeCsv(meta.meshTerms),
-    escapeCsv(item.fileSize || item.size || 0),
-    escapeCsv(sha),
-    escapeCsv(estadoDrive),
-    escapeCsv(fechaIngreso)
-  ];
-
-  csvRows.push(row.join(','));
-  jsonCatalog.push({
-    id: idUnico,
-    driveId: driveId,
-    year: meta.year,
-    author: meta.author,
-    title: meta.title,
-    category: meta.category,
-    docType: meta.docType,
-    aoClass: meta.aoClass,
-    meshTerms: meta.meshTerms,
-    size: item.fileSize || item.size || 0,
-    sha256: sha,
-    status: estadoDrive,
-    filename: filename
-  });
-
-  index++;
-}
-
-fs.writeFileSync(CSV_OUT, csvRows.join('\r\n'), 'utf8');
-fs.writeFileSync(JSON_OUT, JSON.stringify(jsonCatalog, null, 2), 'utf8');
-
-console.log(`✅ CSV generado con éxito: ${CSV_OUT} (${csvRows.length - 1} filas)`);
-console.log(`✅ JSON maestro generado: ${JSON_OUT} (${jsonCatalog.length} documentos indexados)`);
+module.exports = {
+  inferClinicalMetadata,
+  AO_KEYWORDS,
+  MESH_KEYWORDS
+};

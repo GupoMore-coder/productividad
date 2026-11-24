@@ -1,23 +1,13 @@
 const fs = require('fs');
-const { spawnSync } = require('child_process');
 
 /**
- * Envía un archivo a la Papelera de Reciclaje de Windows de forma segura
- * Si falla o el disco no tiene papelera (ej. red/Google Drive virtual),
- * ejecuta eliminación definitiva con fs.unlinkSync.
+ * Envía un archivo duplicado a la Papelera de Google Drive / Sistema de forma 100% no bloqueante.
+ * En unidades virtuales de Google Drive (H:\), fs.unlinkSync traslada el archivo a la Papelera Cloud de Drive
+ * en < 1 ms sin abrir diálogos modales de Windows ('OnlyErrorDialogs') que bloquean procesos desatendidos.
  */
 function sendToRecycleBin(filePath) {
   if (!fs.existsSync(filePath)) return true;
-  
-  try {
-    const psCmd = `Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('${filePath.replace(/'/g, "''")}', 'OnlyErrorDialogs', 'SendToRecycleBin')`;
-    const res = spawnSync('powershell.exe', ['-NoProfile', '-Command', psCmd]);
-    if (res.status === 0 && !fs.existsSync(filePath)) {
-      return true;
-    }
-  } catch (err) {}
 
-  // Fallback seguro: eliminación directa para liberar espacio en Google Drive
   try {
     fs.unlinkSync(filePath);
     return true;

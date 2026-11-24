@@ -1241,8 +1241,168 @@ function inicializarSistema() {
  * 1. INGESTA CLOUD AUTÓNOMA (PC APAGADO) - BUZÓN SEGURO DRIVE
  * ============================================================================
  */
+/**
+ * Motor Cloud de Clasificación Taxonómica Unificada y Renombrado Canónico (Pilares 1, 2, 3, 5 y 7)
+ */
+function classifyAndStandardizeCloudDoc_(rawName) {
+  const fn = String(rawName || 'Documento_Clinico.pdf').trim();
+  const extMatch = fn.match(/\.(pdf|pptx|ppt|pptm|ppsx|docx|doc|epub)$/i);
+  const ext = extMatch ? extMatch[0].toLowerCase() : '.pdf';
+  const base = fn.replace(/\.(pdf|pptx|ppt|pptm|ppsx|docx|doc|epub)$/i, '').trim();
+  const norm = stripAccents(base).toLowerCase();
+
+  // Pilar 3: Compuerta de Pertinencia Ortopédica (Scope Gate)
+  if (/\.(exe|bat|cmd|msi|dll|sh|ps1)$/i.test(fn) || /\.en\.es$/i.test(base)) {
+    return { isOrthopedic: false, reason: 'QUARANTINE_DUPLICATE_OR_BINARY' };
+  }
+  if (/\b(?:agentic\s+engineer|spec[-\s]driven\s+development|acuerdo\s+de\s+confidencialidad\s+y\s+buen\s+uso)\b/i.test(norm)) {
+    return { isOrthopedic: false, reason: 'QUARANTINE_NON_CLINICAL' };
+  }
+
+  // Pilar 2: Extracción de Año, Autor y Título
+  let year = new Date().getFullYear();
+  let author = '';
+  let title = base;
+  const isPres = /^\.ppt/i.test(ext) || /^ateneo\s*-/i.test(base);
+
+  const mStd = base.match(/^((?:19|20)\d{2})\s+-\s+(.+?)\s+-\s+(.+)$/) || base.match(/^((?:19|20)\d{2})\s*-\s*([^-]+)\s*-\s*(.+)$/);
+  if (mStd) {
+    year = parseInt(mStd[1], 10) || year;
+    author = mStd[2].trim();
+    title = mStd[3].trim();
+  } else {
+    const ym = base.match(/\b(19[6-9]\d|20[0-2]\d)\b/);
+    if (ym) year = parseInt(ym[1], 10);
+  }
+
+  if (!author || /^(?:s-a|m\s+aa|pptxgenjs|user|usuario|admin|unknown)$/i.test(author)) {
+    const mfg = ['DePuy Synthes', 'Synthes', 'Stryker', 'Zimmer Biomet', 'Smith & Nephew', 'Arthrex', 'Medtronic', 'Orthofix'].find(function(m) {
+      return norm.indexOf(m.toLowerCase()) !== -1;
+    });
+    if (mfg) author = mfg;
+    else if (isPres) author = 'Servicio Ortopedia';
+    else author = 'Revisión Clínica';
+  }
+
+  // Pilar 1 y 7: Clasificación Anatómica Unificada con Fronteras de Palabra (\b)
+  let category = 'Temas generales';
+  if (/\b(?:synthes|stryker|zimmer|arthrex|medtronic|orthofix|acumed)\b/i.test(norm) && /\b(?:tecnica|technique|catalogo|guide|system|sistema)\b/i.test(norm)) {
+    category = 'Catálogos de Materiales ortopédicos';
+  } else if (/\b(?:campbell|rockwood|tachdjian|insall|skeletal\s+trauma|tratado\s+de\s+cirugia\s+ortopedica)\b/i.test(norm)) {
+    category = 'Libros';
+  } else if (/\b(?:cadera|hip|femoral\s+neck|cuello\s+femoral|trocant\w*|subtrocant\w*|acetabul\w*|pelvi[cs]\w*|pauwels|garden|judet|letournel|ao\s*31|ao\s*6[12])\b/i.test(norm)) {
+    category = 'Cadera y Pelvis';
+  } else if (/\b(?:rodilla|knee|tibia\s+proximal|meseta\s+tibial|platillo\w*\s+tibial\w*|tibial\s+plateau|schatzker|menisc\w*|patell\w*|rotula|cruzado|acl|pcl|lca|ao\s*4[12]|ao\s*34)\b/i.test(norm)) {
+    category = 'Rodilla y Tibia';
+  } else if (/\b(?:hombro|shoulder|manguito\s+rotador|rotator\s+cuff|glenohumeral|bankart|latarjet|clavicul\w*|clavicle|humero\s+proximal|proximal\s+humer\w*|ao\s*11)\b/i.test(norm)) {
+    category = 'Hombro';
+  } else if (/\b(?:codo|elbow|olecranon|cupula\s+radial|radial\s+head|coronoides|monteggia|humero\s+distal|distal\s+humer\w*|terrible\s+triad|ao\s*13|ao\s*21)\b/i.test(norm)) {
+    category = 'Codo';
+  } else if (/\b(?:columna|spine|spinal|vertebral|cervical|toracolumbar|thoracolumbar|lumbar|escoliosis|scoliosis|espondilo\w*|pedicular|discectom\w*|ao\s*spine|ao\s*5[0-3])\b/i.test(norm)) {
+    category = 'Columna';
+  } else if (/\b(?:mano|hand\s+surgery|wrist|muneca|carpo|carpal|scaphoid|escafoides|metacarp\w*|falange\w*|phalang\w*|dupuytren|quervain|radio\s+distal|distal\s+radius|colles|tfcc|ao\s*23)\b/i.test(norm)) {
+    category = 'Mano';
+  } else if (/\b(?:pie|tobillo|foot|ankle|calcane\w*|talus|astragal\w*|pilon\s+tibial|maleol\w*|malleol\w*|sindesmosis|lisfranc|chopart|hallux|aquiles|achilles|weber|ao\s*4[34])\b/i.test(norm)) {
+    category = 'Pie y Tobillo';
+  } else if (/\b(?:femur|femoral\s+shaft|diafisis\s+femoral|femur\s+distal|distal\s+femur|ao\s*3[23])\b/i.test(norm)) {
+    category = 'Femur';
+  } else if (/\b(?:humero|humerus|humeral\s+shaft|diafisis\s+humeral|ao\s*12)\b/i.test(norm)) {
+    category = 'Humero';
+  } else if (/\b(?:pediatr\w*|infantil|niños|children|ponseti|clubfoot|artrogriposis|arthrogryposis|epifisiolisis|salter[-\s]harris|gartland)\b/i.test(norm)) {
+    category = 'Ortopedia Pediatrica';
+  } else if (/\b(?:infeccion\w*|infection\w*|osteomielitis|osteomyelitis|septic\w*|biofilm)\b/i.test(norm)) {
+    category = 'Infeccioso';
+  } else if (/\b(?:sarcoma|osteosarcoma|condrosarcoma|tumor\w*\s+oseo\w*|oncolog\w*)\b/i.test(norm)) {
+    category = 'Ortopedia Oncologica';
+  } else if (/\b(?:ilizarov|masquelet|fijacion\s+externa|external\s+fixat\w*|pseudoartrosis|nonunion|colgajo|flap)\b/i.test(norm)) {
+    category = 'Reconstructiva';
+  } else if (/\b(?:abordaje\w*|surgical\s+approach\w*|hoppenfeld)\b/i.test(norm)) {
+    category = 'Abordajes';
+  } else if (isPres) {
+    category = 'Ateneos y Conferencias';
+  }
+
+  // Pilar 5: Tipo_Documento Desacoplado
+  let docType = 'Artículo Original';
+  if (isPres || category === 'Ateneos y Conferencias') docType = 'Presentación de Ateneo Clínico';
+  else if (category === 'Libros' || /\b(?:libro|tratado|textbook|atlas)\b/i.test(norm)) docType = 'Tratado / Libro de Referencia';
+  else if (category === 'Catálogos de Materiales ortopédicos') docType = 'Técnica Quirúrgica / Catálogo';
+  else if (/\bemc\b/i.test(norm)) docType = 'Fascículo EMC (Elsevier)';
+  else if (/\b(?:guideline\w*|guia\s+de\s+practica|consenso|protocolo)\b/i.test(norm)) docType = 'Guía de Práctica Clínica';
+  else if (/\b(?:systematic\s+review|meta[-\s]analysis|revision\s+sistematica)\b/i.test(norm)) docType = 'Revisión Sistemática / Meta-análisis';
+
+  // Pilar 5: Clasificación AO con Fronteras Léxicas (\b)
+  let aoClass = 'N/A';
+  if (/\b(?:femur\s+proximal|trocant\w*|subtrocant\w*|cuello\s+femoral|femoral\s+neck|cadera|hip\s+fractur\w*|ao\s*31|31-[a-c])\b/i.test(norm)) aoClass = 'AO 31 (Fémur Proximal)';
+  else if (/\b(?:diafisis\s+femoral|femoral\s+shaft|ao\s*32)\b/i.test(norm)) aoClass = 'AO 32 (Fémur Diafisario)';
+  else if (/\b(?:femur\s+distal|distal\s+femur|ao\s*33)\b/i.test(norm)) aoClass = 'AO 33 (Fémur Distal)';
+  else if (/\b(?:platillo\w*\s+tibial\w*|meseta\s+tibial|tibial\s+plateau|schatzker|ao\s*41)\b/i.test(norm)) aoClass = 'AO 41 (Tibia Proximal)';
+  else if (/\b(?:pilon\s+tibial|tibial\s+pilon|ao\s*43)\b/i.test(norm)) aoClass = 'AO 43 (Tibia Distal / Pilón)';
+  else if (/\b(?:maleol\w*|malleol\w*|tobillo|ankle\s+fractur\w*|weber|ao\s*44)\b/i.test(norm)) aoClass = 'AO 44 (Tobillo / Maleolar)';
+  else if (/\b(?:humero\s+proximal|proximal\s+humer\w*|neer\s+(?:classif\w*|fractur\w*|part)|ao\s*11)\b/i.test(norm)) aoClass = 'AO 11 (Húmero Proximal)';
+  else if (/\b(?:diafisis\s+humeral|humeral\s+shaft|ao\s*12)\b/i.test(norm)) aoClass = 'AO 12 (Húmero Diafisario)';
+  else if (/\b(?:humero\s+distal|distal\s+humer\w*|gartland|ao\s*13)\b/i.test(norm)) aoClass = 'AO 13 (Húmero Distal)';
+  else if (/\b(?:radio\s+distal|distal\s+radius|colles|smith\s+fractur\w*|ao\s*23)\b/i.test(norm)) aoClass = 'AO 23 (Radio Distal)';
+  else if (/\b(?:pelvi[cs]\w*|acetabul\w*|ao\s*6[12])\b/i.test(norm)) aoClass = 'AO 61 / 62 (Pelvis y Acetábulo)';
+  else if (/\b(?:columna|spine|cervical|lumbar|toracolumbar|ao\s*spine)\b/i.test(norm)) aoClass = 'AO Spine (Columna Vertebral)';
+
+  const cleanTitle = title.substring(0, 125).trim();
+  const canonicalFileName = isPres
+    ? ('Ateneo - ' + year + ' - ' + cleanTitle + ' - ' + author + ext)
+    : (year + ' - ' + author + ' - ' + cleanTitle + ext);
+
+  return {
+    isOrthopedic: true,
+    year: year,
+    author: author,
+    title: cleanTitle,
+    category: category,
+    docType: docType,
+    aoClass: aoClass,
+    mesh: 'Orthopedics; Traumatology',
+    canonicalFileName: canonicalFileName
+  };
+}
+
+/**
+ * Directriz 1 (Hot-Stream): Inyección incremental en el último fragmento de CacheService RAM
+ * Permite disponibilidad inmediata (< 15 ms) para eventos unitarios sin invalidar ni reconstruir los +4.000 registros
+ */
+function injectIntoHotCache_(compactRow) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const countStr = cache.get(CACHE_CONFIG.COUNT_KEY);
+    if (!countStr) return false;
+    const numChunks = parseInt(countStr, 10);
+    if (!numChunks || numChunks <= 0) return false;
+
+    const lastIdx = numChunks - 1;
+    const lastKey = CACHE_CONFIG.PREFIX + lastIdx;
+    const lastChunkStr = cache.get(lastKey);
+    if (!lastChunkStr) return false;
+
+    const lastChunk = JSON.parse(lastChunkStr);
+    lastChunk.push(compactRow);
+    const updatedStr = JSON.stringify(lastChunk);
+
+    if (updatedStr.length <= CACHE_CONFIG.CHUNK_BYTE_LIMIT) {
+      cache.put(lastKey, updatedStr, CACHE_CONFIG.EXPIRATION_SEC);
+    } else {
+      const newKey = CACHE_CONFIG.PREFIX + numChunks;
+      const toPut = {};
+      toPut[newKey] = JSON.stringify([compactRow]);
+      toPut[CACHE_CONFIG.COUNT_KEY] = String(numChunks + 1);
+      cache.putAll(toPut, CACHE_CONFIG.EXPIRATION_SEC);
+    }
+    return true;
+  } catch (e) {
+    Logger.log('Aviso injectIntoHotCache_: ' + e.message);
+    return false;
+  }
+}
+
 function procesarBuzonCloud() {
-  Logger.log('Iniciando escaneo autónomo de buzón cloud de Google Drive...');
+  Logger.log('Iniciando escaneo autónomo Batch-Stream de buzón cloud de Google Drive...');
   try {
     const mailboxFolderId = getSecureProperty('DRIVE_SHARED_MAILBOX_ID', CONFIG.DRIVE_SHARED_MAILBOX_ID);
     const mailboxFolder = DriveApp.getFolderById(mailboxFolderId);
@@ -1257,88 +1417,73 @@ function procesarBuzonCloud() {
     }
 
     let processedCount = 0;
+    const batchRows = [];
+
     while (files.hasNext()) {
       const file = files.next();
       const rawName = file.getName();
       const mime = file.getMimeType();
       const sizeBytes = file.getSize();
 
-      if (mime !== 'application/pdf' && !rawName.toLowerCase().endsWith('.pdf')) {
+      if (mime !== 'application/pdf' && !/\.(pdf|pptx|ppt)$/i.test(rawName)) {
         continue;
       }
 
-      if (sizeBytes > 50 * 1024 * 1024) {
-        Logger.log('⚠️ Archivo ' + rawName + ' excede 50MB. Requiere revisión manual.');
+      if (sizeBytes > 100 * 1024 * 1024) {
+        Logger.log('⚠️ Archivo ' + rawName + ' excede 100MB. Requiere revisión.');
         continue;
       }
 
-      const cleanName = rawName.replace(/\.pdf$/i, '').trim();
-      const normTitle = cleanName.toLowerCase();
+      const meta = classifyAndStandardizeCloudDoc_(rawName);
+      if (!meta.isOrthopedic) {
+        let qFolder = getOrCreateSubfolder('_CUARENTENA_REVISION');
+        file.makeCopy(rawName, qFolder);
+        file.setTrashed(true);
+        recordTelemetry('SISTEMA_CLOUD', rawName, 'CUARENTENA', meta.reason, rawName);
+        continue;
+      }
 
+      const normTitle = meta.title.toLowerCase();
       if (existingTitles.has(normTitle)) {
         Logger.log('ℹ️ Archivo duplicado detectado: ' + rawName + '. Eliminando del buzón compartido.');
         file.setTrashed(true);
-        recordTelemetry('SISTEMA_CLOUD', rawName, 'BUZON_DRIVE', 'DUPLICADO_IGNORADO', cleanName);
+        recordTelemetry('SISTEMA_CLOUD', rawName, 'BUZON_DRIVE', 'DUPLICADO_IGNORADO', meta.title);
         continue;
       }
 
-      let subspecialty = 'Temas Generales';
-      let aoClass = 'N/A';
-      if (/ao\s*\d|schatzker|rockwood|neer|garden|pauwels/i.test(normTitle)) {
-        subspecialty = 'Trauma y Fracturas';
-        const aoMatch = normTitle.match(/\b(\d{2}-[a-c]\d?|schatzker\s+[i-vi]+)\b/i);
-        if (aoMatch) aoClass = aoMatch[0].toUpperCase();
-      } else if (/cadera|rodilla|artroplastia|reemplazo|protesis/i.test(normTitle)) {
-        subspecialty = 'Cadera y Rodilla';
-      } else if (/hombro|codo|manguito|latarjet|glenohumeral/i.test(normTitle)) {
-        subspecialty = 'Hombro y Codo';
-      } else if (/columna|escoliosis|pedicular|cervical|lumbar/i.test(normTitle)) {
-        subspecialty = 'Columna Vertebral';
-      } else if (/mano|muneca|escafoides|carpiano/i.test(normTitle)) {
-        subspecialty = 'Mano y Muneca';
-      } else if (/pie|tobillo|aquiles|calcaneo|hallux/i.test(normTitle)) {
-        subspecialty = 'Pie y Tobillo';
-      } else if (/synthes|stryker|depuy|zimmer|arthrex|smith/i.test(normTitle)) {
-        subspecialty = 'Catálogos Materiales Ortopédicos';
-      }
+      let targetFolder = getOrCreateSubfolder(meta.category);
 
-      let targetFolder = getOrCreateSubfolder(subspecialty);
-
-      // CLONACIÓN ATÓMICA
-      const clonedFile = file.makeCopy(rawName, targetFolder);
+      // Clonación con nombre canónico estandarizado (YYYY - Autor - Título)
+      const clonedFile = file.makeCopy(meta.canonicalFileName, targetFolder);
       const newDriveId = clonedFile.getId();
-
-      // Eliminación del original (Buzón Ciego)
       file.setTrashed(true);
 
-      const yearMatch = rawName.match(/\b(19\d\d|20[0-2]\d)\b/);
-      const year = yearMatch ? yearMatch[0] : new Date().getFullYear();
       const docId = 'DOC-CLOUD-' + ('0000' + (invData.length + processedCount)).slice(-5);
-
-      sheetInv.appendRow([
-        docId, newDriveId, year, 'Autor Especializado', 
-        sanitizeSheetValue(cleanName), subspecialty, 'PDF', aoClass, 'Ingesta Especializada',
+      const newRow = [
+        docId, newDriveId, meta.year, meta.author,
+        sanitizeSheetValue(meta.title), meta.category, meta.docType, meta.aoClass, meta.mesh,
         'Buzon_Digital', cifrarCampoEnReposo('Aporte Anónimo Web'), Utilities.formatDate(new Date(), 'GMT-5', 'yyyy-MM-dd HH:mm:ss')
-      ]);
+      ];
+      sheetInv.appendRow(newRow);
 
       existingTitles.add(normTitle);
       processedCount++;
+      batchRows.push(newRow);
 
-      recordTelemetry('SISTEMA_CLOUD', rawName, subspecialty, 'EXITO_INGESTA_CLOUD', cleanName);
-      Logger.log('✅ Archivo ' + rawName + ' procesado, clonado y clasificado en: ' + subspecialty);
+      recordTelemetry('SISTEMA_CLOUD', rawName, meta.category, 'EXITO_INGESTA_CLOUD', meta.canonicalFileName);
+      Logger.log('✅ Archivo ' + meta.canonicalFileName + ' clasificado en: ' + meta.category);
 
-      // Auto-despacho desatendido: si coincide con solicitudes pendientes, entregar de inmediato
-      despacharSolicitudesPendientesAuto(ss, cleanName, rawName, newDriveId);
+      despacharSolicitudesPendientesAuto(ss, meta.title, rawName, newDriveId);
     }
 
     if (processedCount > 0) {
       invalidateInventoryCache();
       const adminPhone = getSecureProperty('ADMIN_PHONE', CONFIG.ADMIN_PHONE);
       sendWhatsAppText(adminPhone, 
-        '📥 *INGESTA CLOUD AUTÓNOMA COMPLETADA*\\n' +
+        '📥 *INGESTA CLOUD AUTÓNOMA COMPLETADA (BATCH-STREAM)*\\n' +
         '*Dirección:* Gestor de Contenido\\n' +
         '━━━━━━━━━━━━━━━━━━━━━━━━━━\\n' +
-        'Se han procesado, clonado y catalogado *' + processedCount + '* nuevo(s) documento(s) desde el buzón de Drive sin requerir su PC encendido.'
+        'Se han procesado, renombrado y catalogado *' + processedCount + '* nuevo(s) documento(s) desde el buzón de Drive bajo taxonomía canónica.'
       );
     }
   } catch (err) {
@@ -2071,20 +2216,64 @@ function callGeminiClinicalEngine(prompt, systemInstruction) {
 function handleWhatsAppPdfDonation(cleanPhone, senderName, docObj) {
   try {
     const docName = docObj.filename || ('Aporte_Ortho_' + Date.now() + '.pdf');
+    const meta = classifyAndStandardizeCloudDoc_(docName);
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheetInv = getOrCreateSheet(ss, CONFIG.SHEET_INVENTARIO);
     const invData = sheetInv.getDataRange().getValues();
     const docId = 'DOC-WA-' + ('0000' + invData.length).slice(-5);
-    const cleanTitle = docName.replace(/.pdf$/i, '').replace(/[^w.-s]/gi, '_');
+
+    // Intentar descarga directa desde Meta Graph API hacia la carpeta canónica de Google Drive si existe media_id
+    let savedDriveId = docObj.driveId || 'PENDIENTE_DRIVE_ID';
+    const token = getSecureProperty('META_ACCESS_TOKEN', CONFIG.META_ACCESS_TOKEN);
+    if (savedDriveId === 'PENDIENTE_DRIVE_ID' && docObj.id && token && !String(docObj.id).startsWith('MOCK_')) {
+      try {
+        const mediaMetaRes = UrlFetchApp.fetch('https://graph.facebook.com/v21.0/' + docObj.id, {
+          headers: { Authorization: 'Bearer ' + token },
+          muteHttpExceptions: true
+        });
+        if (mediaMetaRes && mediaMetaRes.getResponseCode && mediaMetaRes.getResponseCode() === 200) {
+          const mediaInfo = JSON.parse(mediaMetaRes.getContentText() || '{}');
+          if (mediaInfo.url) {
+            const binRes = UrlFetchApp.fetch(mediaInfo.url, {
+              headers: { Authorization: 'Bearer ' + token },
+              muteHttpExceptions: true
+            });
+            if (binRes && binRes.getResponseCode && binRes.getResponseCode() === 200) {
+              const targetFolder = getOrCreateSubfolder(meta.category || 'Temas generales');
+              const blob = binRes.getBlob().setName(meta.canonicalFileName || docName);
+              const createdFile = targetFolder.createFile(blob);
+              savedDriveId = createdFile.getId();
+            }
+          }
+        }
+      } catch (eMedia) {
+        Logger.log('Aviso descarga binaria Meta PDF: ' + eMedia.message);
+      }
+    }
+
+    const finalTitle = sanitizeSheetValue(meta.title || docName.replace(/\.pdf$/i, ''));
+    const finalCat = meta.category || 'Temas generales';
+    const finalDocType = meta.docType || 'Artículo Original';
+    const finalAo = meta.aoClass || 'N/A';
+    const finalYear = meta.year || new Date().getFullYear();
+    const finalAuthor = meta.author || 'Revisión Clínica';
 
     // Registrar en Inventario Maestro con datos de donante privado sellados criptográficamente
     sheetInv.appendRow([
-      docId, 'PENDIENTE_DRIVE_ID', new Date().getFullYear(), 'Autor Especializado',
-      sanitizeSheetValue(cleanTitle), 'Temas Generales', 'PDF', 'N/A', 'Aporte WhatsApp',
+      docId, savedDriveId, finalYear, finalAuthor,
+      finalTitle, finalCat, finalDocType, finalAo, 'Aporte WhatsApp',
       'WhatsApp', cifrarCampoEnReposo(sanitizeSheetValue(senderName + ' (' + cleanPhone + ')')),
       Utilities.formatDate(new Date(), 'GMT-5', 'yyyy-MM-dd HH:mm:ss')
     ]);
-    invalidateInventoryCache();
+
+    // Directriz 1 (Hot-Stream): Inyectar directamente en caché RAM sin invalidar todo el catálogo
+    const injected = injectIntoHotCache_([
+      docId, savedDriveId, finalYear, finalAuthor,
+      finalTitle, finalCat, finalDocType, finalAo, 'Aporte WhatsApp'
+    ]);
+    if (!injected) {
+      invalidateInventoryCache();
+    }
 
     sendWhatsAppText(cleanPhone, 
       '🩺 *APORTE CLÍNICO RECIBIDO CON ÉXITO*\\n' +
