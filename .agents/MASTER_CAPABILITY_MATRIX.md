@@ -2,7 +2,7 @@
 
 > **Directorio y mapa de orquestación automática para todos los activos de Antigravity.**
 
-**Total de Activos Indexados:** 1059 especialistas, habilidades, reglas y síntesis especializadas.
+**Total de Activos Indexados:** 1060 especialistas, habilidades, reglas y síntesis especializadas.
 
 ---
 
@@ -11,7 +11,7 @@
 | Componente | Cantidad | Ubicación | Función |
 | :--- | :---: | :--- | :--- |
 | **The Agency Agents** | 279 | `.agents/agency/` | Especialistas de rol con personalidades y procesos (On-Demand) |
-| **Project Skills (Biblioteca On-Demand)** | 365 | `.agents/catalogs/skills/` | Conocimiento técnico, arquitecturas y metodologías cargadas dinámicamente |
+| **Project Skills (Biblioteca On-Demand)** | 366 | `.agents/catalogs/skills/` | Conocimiento técnico, arquitecturas y metodologías cargadas dinámicamente |
 | **Meta-Orquestadores Activos** | 2 | `.agents/skills/` | Auto-orquestador e indexador persistentes del IDE |
 | **Reviewers & Resolvers (ECC)** | 68 | `.agents/agents/` | Agentes evaluadores, de compilación y PR review |
 | **Reglas de Codificación** | 122 | `.agents/rules/` | Guías de estilo, seguridad y patrones por lenguaje |
@@ -53,7 +53,7 @@ Cada vez que se procesa una petición, el sistema identifica el dominio y confor
 
 * **Palabras clave / Triggers:** `security, auth, oauth, jwt, token, vulnerability, audit, sanitization, csrf, xss`...
 * **Agentes Lead:** `engineering-identity-access-engineer`, `specialized-security-bounty-hunter`, `engineering-privacy-engineer`
-* **Skills de Soporte:** `security-review`, `shannon-pentest`, `gateguard`, `safety-guard`, `hipaa-compliance`, `quarkus-security`
+* **Skills de Soporte:** `security-audit`, `security-review`, `shannon-pentest`, `gateguard`, `safety-guard`, `hipaa-compliance`, `quarkus-security`
 * **Reglas de Calidad:** `common-security`, `web-security`, `python-security`, `react-security`, `typescript-security`
 * **Reviewers:** `security-reviewer`, `incident-response-commander`, `agency-code-reviewer`
 
